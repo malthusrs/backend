@@ -92,6 +92,7 @@ exports.consultarEscala = async (req, res) => {
 
 const PDFDocument = require('pdfkit');
 
+
 exports.exportarEscalaPDF = async (req, res) => {
   try {
     const { rows } = await pool.query(`
@@ -105,8 +106,7 @@ exports.exportarEscalaPDF = async (req, res) => {
       ORDER BY e.data ASC
     `);
 
-    // Cria o PDF
-    const doc = new PDFDocument();
+    const doc = new PDFDocument({ margin: 40 });
     let buffers = [];
 
     doc.on('data', buffers.push.bind(buffers));
@@ -121,17 +121,55 @@ exports.exportarEscalaPDF = async (req, res) => {
         .end(pdfData);
     });
 
-    // Cabeçalho
-    doc.fontSize(18).text('Escala de Serviço - Corpo de Bombeiros', { align: 'center' });
-    doc.moveDown();
-
-    // Tabela
-    rows.forEach((linha) => {
-      const dataFormatada = new Date(linha.data).toLocaleDateString('pt-BR');
-      doc
-        .fontSize(12)
-        .text(`${dataFormatada} - Ala: ${linha.ala} - Bombeiro: ${linha.bombeiro}`);
+    // Título
+    doc.fontSize(16).font('Helvetica-Bold').text('Escala de Serviço - Corpo de Bombeiros', {
+      align: 'center',
     });
+    doc.moveDown(1.5);
+
+    // Cabeçalho da Tabela
+    const tableTop = doc.y;
+    const columnWidths = { data: 100, ala: 150, bombeiro: 250 };
+
+    // Desenha o cabeçalho
+    doc
+      .fontSize(12)
+      .font('Helvetica-Bold')
+      .text('Data', 50, tableTop)
+      .text('Ala', 150, tableTop)
+      .text('Bombeiro', 300, tableTop);
+
+    // Linha abaixo do cabeçalho
+    doc.moveTo(40, tableTop + 18).lineTo(550, tableTop + 18).stroke();
+
+    // Linhas da tabela
+    let y = tableTop + 25;
+    doc.font('Helvetica').fontSize(11);
+
+    rows.forEach((linha, index) => {
+      const dataFormatada = new Date(linha.data).toLocaleDateString('pt-BR');
+
+      doc.text(dataFormatada, 50, y);
+      doc.text(linha.ala, 150, y);
+      doc.text(linha.bombeiro, 300, y);
+
+      // Desenha linhas horizontais
+      doc.moveTo(40, y + 15).lineTo(550, y + 15).stroke();
+
+      y += 20;
+
+      // Quebra de página se necessário
+      if (y > 750) {
+        doc.addPage();
+        y = 50;
+      }
+    });
+
+    // Bordas verticais da tabela (simples para visual)
+    doc.moveTo(40, tableTop - 5).lineTo(40, y).stroke(); // Esquerda
+    doc.moveTo(140, tableTop - 5).lineTo(140, y).stroke(); // Entre Data e Ala
+    doc.moveTo(290, tableTop - 5).lineTo(290, y).stroke(); // Entre Ala e Bombeiro
+    doc.moveTo(550, tableTop - 5).lineTo(550, y).stroke(); // Direita
 
     doc.end();
 
@@ -140,4 +178,5 @@ exports.exportarEscalaPDF = async (req, res) => {
     return res.status(500).json({ erro: 'Erro ao exportar a escala.' });
   }
 };
+
 
