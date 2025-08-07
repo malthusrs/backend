@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const { registrarTroca } = require('../controllers/trocasController');
+const trocasController = require('../controllers/trocasController');
 
-router.post('/registrar', registrarTroca);
+// Rota para registrar troca
+router.post('/registrar', trocasController.registrarTroca);
 
 module.exports = router;
