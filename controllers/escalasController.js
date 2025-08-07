@@ -118,20 +118,20 @@ exports.exportarEscalaPDF = async (req, res) => {
   try {
     const PDFDocument = require('pdfkit-table');
     const doc = new PDFDocument({ 
-      margin: 30, 
+      margin: 50,  // Margem maior para melhor legibilidade
       size: 'A4',
-      bufferPages: true // Permite controle melhor das páginas
+      bufferPages: true
     });
 
-    // Configurar título principal - sempre no topo
+    // Título principal
     doc
+      .font('Helvetica-Bold')
       .fontSize(20)
       .fillColor('black')
       .text('Escala de Bombeiros', {
-        align: 'center',
-        lineGap: 20
-      }, )
-      .moveDown(2);
+        align: 'center'
+      })
+      .moveDown(2);  // Mais espaço após o título
 
     // Atualizada query da escala
     const { rows } = await pool.query(`
@@ -183,26 +183,26 @@ exports.exportarEscalaPDF = async (req, res) => {
 
     // Para cada data
     for (const [data, escala] of Object.entries(escalaPorData)) {
-      // Verifica se precisa de nova página
-      if (doc.y > 700) {
+      // Verificar espaço na página
+      if (doc.y > 650) {  // Limite ajustado para evitar cortes
         doc.addPage();
-        // Adiciona título em cada nova página
         doc
+          .font('Helvetica-Bold')
           .fontSize(20)
           .fillColor('black')
           .text('Escala de Bombeiros', {
-            align: 'center',
-            lineGap: 20
+            align: 'center'
           })
           .moveDown(2);
       }
 
-      // Adicionar data
+      // Data
       doc
-        .fontSize(12)
+        .font('Helvetica-Bold')
+        .fontSize(14)
         .fillColor('black')
-        .text(`Data: ${data}`, { underline: true })
-        .moveDown(0.5);
+        .text(`Data: ${data}`)
+        .moveDown(1);
 
       // Tabela da escala
       const tableData = {
@@ -214,32 +214,40 @@ exports.exportarEscalaPDF = async (req, res) => {
       };
 
       await doc.table(tableData, {
-        prepareHeader: () => doc.fontSize(10).fillColor('black'),
-        prepareRow: () => doc.fontSize(10).fillColor('black'),
-        width: 550,
-        columnsSize: [100, 450]
+        prepareHeader: () => doc.font('Helvetica-Bold').fontSize(12).fillColor('black'),
+        prepareRow: () => doc.font('Helvetica').fontSize(12).fillColor('black'),
+        width: 495,  // Reduzido para dar mais margem
+        columnsSize: [100, 395],
+        padding: 8,
+        divider: {
+          header: { disabled: false, width: 1, opacity: 1 },
+          horizontal: { disabled: false, width: 0.5, opacity: 0.7 }
+        },
+        borderWidth: 0.5
       });
 
-      // Se houver trocas nesta data
-      if (trocasPorData[data] && trocasPorData[data].length > 0) {
-        doc.moveDown(0.5);
+      // Trocas do dia (se houver)
+      if (trocasPorData[data]?.length > 0) {
+        doc.moveDown(1);
         
         const trocasTableData = {
-          headers: ['Trocas do dia'],
+          headers: ['Trocas do Dia'],
           rows: trocasPorData[data].map(troca => [
-            `${troca.bombeiro_substituto} para ${troca.bombeiro_original}`
+            `${troca.bombeiro_substituto} substituindo ${troca.bombeiro_original}`
           ])
         };
 
         await doc.table(trocasTableData, {
-          prepareHeader: () => doc.fontSize(10).fillColor('black'),
-          prepareRow: () => doc.fontSize(10).fillColor('black'),
-          width: 550,
-          columnsSize: [550]
+          prepareHeader: () => doc.font('Helvetica-Bold').fontSize(12).fillColor('black'),
+          prepareRow: () => doc.font('Helvetica').fontSize(12).fillColor('black'),
+          width: 495,
+          columnsSize: [495],
+          padding: 8,
+          borderWidth: 0.5
         });
       }
 
-      doc.moveDown(1.5); // Aumenta espaço entre dias
+      doc.moveDown(2);  // Espaço maior entre dias
     }
 
     // Stream do PDF
