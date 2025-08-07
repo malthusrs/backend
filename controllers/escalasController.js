@@ -3,6 +3,7 @@ const { getUserIdByName, getAlaIdByName } = require('../utils/escalas');
 const express = require('express');
 const router = express.Router();
 const escalasController = require('../controllers/escalasController');
+const { underline } = require('pdfkit');
 
 exports.gerarEscala = async (req, res) => {
   try {
@@ -116,9 +117,23 @@ exports.consultarEscala = async (req, res) => {
 exports.exportarEscalaPDF = async (req, res) => {
   try {
     const PDFDocument = require('pdfkit-table');
-    const doc = new PDFDocument({ margin: 30, size: 'A4' });
+    const doc = new PDFDocument({ 
+      margin: 30, 
+      size: 'A4',
+      bufferPages: true // Permite controle melhor das páginas
+    });
 
-    // Buscar dados da escala agrupados por data
+    // Configurar título principal - sempre no topo
+    doc
+      .fontSize(20)
+      .fillColor('black')
+      .text('Escala de Bombeiros', {
+        align: 'center',
+        lineGap: 20
+      }, )
+      .moveDown(2);
+
+    // Atualizada query da escala
     const { rows } = await pool.query(`
       SELECT 
         e.data,
@@ -131,6 +146,31 @@ exports.exportarEscalaPDF = async (req, res) => {
       ORDER BY e.data ASC
     `);
 
+    // Atualizada query das trocas
+    const { rows: trocas } = await pool.query(`
+      SELECT 
+        t.data,
+        u1.nome as bombeiro_original,
+        u2.nome as bombeiro_substituto,
+        a.nome as ala
+      FROM trocas t
+      JOIN usuarios u1 ON t.original_id = u1.id
+      JOIN usuarios u2 ON t.substituto_id = u2.id
+      JOIN alas a ON t.ala_id = a.id
+      WHERE t.validada = true
+      ORDER BY t.data ASC
+    `);
+
+    // Agrupar trocas por data
+    const trocasPorData = trocas.reduce((acc, troca) => {
+      const data = new Date(troca.data).toLocaleDateString('pt-BR');
+      if (!acc[data]) {
+        acc[data] = [];
+      }
+      acc[data].push(troca);
+      return acc;
+    }, {});
+
     // Agrupar por data
     const escalaPorData = rows.reduce((acc, row) => {
       const data = new Date(row.data).toLocaleDateString('pt-BR');
@@ -141,21 +181,30 @@ exports.exportarEscalaPDF = async (req, res) => {
       return acc;
     }, {});
 
-    // Configurar título
-    doc
-      .fontSize(16)
-      .text('Escala de Bombeiros', { align: 'center' })
-      .moveDown();
-
     // Para cada data
     for (const [data, escala] of Object.entries(escalaPorData)) {
+      // Verifica se precisa de nova página
+      if (doc.y > 700) {
+        doc.addPage();
+        // Adiciona título em cada nova página
+        doc
+          .fontSize(20)
+          .fillColor('black')
+          .text('Escala de Bombeiros', {
+            align: 'center',
+            lineGap: 20
+          })
+          .moveDown(2);
+      }
+
       // Adicionar data
       doc
         .fontSize(12)
+        .fillColor('black')
         .text(`Data: ${data}`, { underline: true })
         .moveDown(0.5);
 
-      // Preparar dados da tabela
+      // Tabela da escala
       const tableData = {
         headers: ['Ala', 'Bombeiros'],
         rows: escala.map(row => [
@@ -164,16 +213,33 @@ exports.exportarEscalaPDF = async (req, res) => {
         ])
       };
 
-      // Desenhar tabela
       await doc.table(tableData, {
-        prepareHeader: () => doc.fontSize(10),
-        prepareRow: () => doc.fontSize(10),
+        prepareHeader: () => doc.fontSize(10).fillColor('black'),
+        prepareRow: () => doc.fontSize(10).fillColor('black'),
         width: 550,
         columnsSize: [100, 450]
       });
 
-      // Espaço entre tabelas
-      doc.moveDown();
+      // Se houver trocas nesta data
+      if (trocasPorData[data] && trocasPorData[data].length > 0) {
+        doc.moveDown(0.5);
+        
+        const trocasTableData = {
+          headers: ['Trocas do dia'],
+          rows: trocasPorData[data].map(troca => [
+            `${troca.bombeiro_substituto} para ${troca.bombeiro_original}`
+          ])
+        };
+
+        await doc.table(trocasTableData, {
+          prepareHeader: () => doc.fontSize(10).fillColor('black'),
+          prepareRow: () => doc.fontSize(10).fillColor('black'),
+          width: 550,
+          columnsSize: [550]
+        });
+      }
+
+      doc.moveDown(1.5); // Aumenta espaço entre dias
     }
 
     // Stream do PDF
