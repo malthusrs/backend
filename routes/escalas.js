@@ -1,14 +1,14 @@
 const express = require('express');
 const router = express.Router();
-const {
-  gerarEscala,
-  consultarEscala,
-  exportarEscalaPDF
-} = require('../controllers/escalasController');
+const escalasController = require('../controllers/escalasController');
 
-router.post('/gerar', gerarEscala);
-router.get('/consultar', consultarEscala);
-router.get('/exportar', exportarEscalaPDF);
+// Rota para gerar escala
+router.post('/gerar', escalasController.gerarEscala);
 
-// ✅ ESSA LINHA É ESSENCIAL:
+// Rota para consultar escala
+router.get('/', escalasController.consultarEscala);
+
+// Rota para exportar PDF
+router.get('/pdf', escalasController.exportarEscalaPDF);
+
 module.exports = router;

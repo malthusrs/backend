@@ -1,20 +1,37 @@
 const { pool } = require('../db');
 const { getUserIdByName, getAlaIdByName } = require('../utils/escalas');
+const express = require('express');
+const router = express.Router();
+const escalasController = require('../controllers/escalasController');
 
 exports.gerarEscala = async (req, res) => {
   try {
     const { inicio, dias = 30, alas } = req.body;
     const ordemAlas = ['Alfa', 'Bravo', 'Charlie', 'Delta'];
 
+    // Validar estrutura das alas
+    for (const ala of ordemAlas) {
+      if (!alas[ala] || !Array.isArray(alas[ala]) || alas[ala].length === 0) {
+        throw new Error(`A ala ${ala} precisa ter pelo menos um bombeiro`);
+      }
+    }
+
+    // Obter IDs para cada bombeiro de cada ala
     const ids = {};
     await Promise.all(
       ordemAlas.map(async (nome) => {
-        const [alaId, bombeiroId] = await Promise.all([
-          getAlaIdByName(nome),
-          getUserIdByName(alas[nome])
-        ]);
-        if (!alaId || !bombeiroId) throw new Error(`Ala ou bombeiro inválido: ${nome}`);
-        ids[nome] = { alaId, bombeiroId };
+        const alaId = await getAlaIdByName(nome);
+        if (!alaId) throw new Error(`Ala inválida: ${nome}`);
+
+        const bombeirosIds = await Promise.all(
+          alas[nome].map(async (bombeiro) => {
+            const bombeiroId = await getUserIdByName(bombeiro);
+            if (!bombeiroId) throw new Error(`Bombeiro inválido: ${bombeiro} na ala ${nome}`);
+            return bombeiroId;
+          })
+        );
+
+        ids[nome] = { alaId, bombeirosIds };
       })
     );
 
@@ -43,9 +60,15 @@ exports.gerarEscala = async (req, res) => {
     for (let i = 0; i < dias; i++) {
       const dia = new Date(dataInicio);
       dia.setDate(dia.getDate() + i);
+      
+      // Determina qual ala trabalha neste dia
       const alaNome = ordemAlas[(indexInicial + i) % 4];
-      const { alaId, bombeiroId } = ids[alaNome];
-      insertValues.push([dia.toISOString().split('T')[0], alaId, bombeiroId, 'original']);
+      const { alaId, bombeirosIds } = ids[alaNome];
+      
+      // Para cada dia, seleciona todos os bombeiros daquela ala
+      for (const bombeiroId of bombeirosIds) {
+        insertValues.push([dia.toISOString().split('T')[0], alaId, bombeiroId, 'original']);
+      }
     }
 
     const valuesFlat = insertValues.flat();
@@ -90,25 +113,71 @@ exports.consultarEscala = async (req, res) => {
   }
 };
 
-const PDFDocument = require('pdfkit');
-
-
 exports.exportarEscalaPDF = async (req, res) => {
   try {
+    const PDFDocument = require('pdfkit-table');
+    const doc = new PDFDocument({ margin: 30, size: 'A4' });
+
+    // Buscar dados da escala agrupados por data
     const { rows } = await pool.query(`
       SELECT 
-        e.data, 
-        a.nome AS ala, 
-        u.nome AS bombeiro
+        e.data,
+        a.nome AS ala,
+        STRING_AGG(u.nome, ', ' ORDER BY u.nome) AS bombeiros
       FROM escalas e
       JOIN alas a ON e.ala_id = a.id
       JOIN usuarios u ON e.bombeiro_id = u.id
+      GROUP BY e.data, a.nome
       ORDER BY e.data ASC
     `);
 
-    const doc = new PDFDocument({ margin: 40 });
-    let buffers = [];
+    // Agrupar por data
+    const escalaPorData = rows.reduce((acc, row) => {
+      const data = new Date(row.data).toLocaleDateString('pt-BR');
+      if (!acc[data]) {
+        acc[data] = [];
+      }
+      acc[data].push(row);
+      return acc;
+    }, {});
 
+    // Configurar título
+    doc
+      .fontSize(16)
+      .text('Escala de Bombeiros', { align: 'center' })
+      .moveDown();
+
+    // Para cada data
+    for (const [data, escala] of Object.entries(escalaPorData)) {
+      // Adicionar data
+      doc
+        .fontSize(12)
+        .text(`Data: ${data}`, { underline: true })
+        .moveDown(0.5);
+
+      // Preparar dados da tabela
+      const tableData = {
+        headers: ['Ala', 'Bombeiros'],
+        rows: escala.map(row => [
+          row.ala,
+          row.bombeiros
+        ])
+      };
+
+      // Desenhar tabela
+      await doc.table(tableData, {
+        prepareHeader: () => doc.fontSize(10),
+        prepareRow: () => doc.fontSize(10),
+        width: 550,
+        columnsSize: [100, 450]
+      });
+
+      // Espaço entre tabelas
+      doc.moveDown();
+    }
+
+    // Stream do PDF
+    let buffers = [];
     doc.on('data', buffers.push.bind(buffers));
     doc.on('end', () => {
       const pdfData = Buffer.concat(buffers);
@@ -121,61 +190,11 @@ exports.exportarEscalaPDF = async (req, res) => {
         .end(pdfData);
     });
 
-    // Título
-    doc.fontSize(16).font('Helvetica-Bold').text('Escala de Serviço - Corpo de Bombeiros', {
-      align: 'center',
-    });
-    doc.moveDown(1.5);
-
-    // Cabeçalho da Tabela
-    const tableTop = doc.y;
-    const columnWidths = { data: 100, ala: 150, bombeiro: 250 };
-
-    // Desenha o cabeçalho
-    doc
-      .fontSize(12)
-      .font('Helvetica-Bold')
-      .text('Data', 50, tableTop)
-      .text('Ala', 150, tableTop)
-      .text('Bombeiro', 300, tableTop);
-
-    // Linha abaixo do cabeçalho
-    doc.moveTo(40, tableTop + 18).lineTo(550, tableTop + 18).stroke();
-
-    // Linhas da tabela
-    let y = tableTop + 25;
-    doc.font('Helvetica').fontSize(11);
-
-    rows.forEach((linha, index) => {
-      const dataFormatada = new Date(linha.data).toLocaleDateString('pt-BR');
-
-      doc.text(dataFormatada, 50, y);
-      doc.text(linha.ala, 150, y);
-      doc.text(linha.bombeiro, 300, y);
-
-      // Desenha linhas horizontais
-      doc.moveTo(40, y + 15).lineTo(550, y + 15).stroke();
-
-      y += 20;
-
-      // Quebra de página se necessário
-      if (y > 750) {
-        doc.addPage();
-        y = 50;
-      }
-    });
-
-    // Bordas verticais da tabela (simples para visual)
-    doc.moveTo(40, tableTop - 5).lineTo(40, y).stroke(); // Esquerda
-    doc.moveTo(140, tableTop - 5).lineTo(140, y).stroke(); // Entre Data e Ala
-    doc.moveTo(290, tableTop - 5).lineTo(290, y).stroke(); // Entre Ala e Bombeiro
-    doc.moveTo(550, tableTop - 5).lineTo(550, y).stroke(); // Direita
-
     doc.end();
 
   } catch (err) {
-    console.error('[ERRO PDF]', err.message);
-    return res.status(500).json({ erro: 'Erro ao exportar a escala.' });
+    console.error('[ERRO PDF]', err);
+    return res.status(500).json({ erro: 'Erro ao gerar PDF.' });
   }
 };
 
